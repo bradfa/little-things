@@ -4,6 +4,10 @@
 # nftables table. Safe to use alongside Docker; flush operations do not
 # touch Docker's tables or global ip_forward / ipv6 forwarding sysctls.
 #
+# IPv4 forwarding also needs two accept rules in the iptables DOCKER-USER
+# chain when Docker runs. See IPT_CHAIN below. IPv6 has no such rules:
+# check the ip6tables FORWARD policy if IPv6 forwarding fails.
+#
 # Usage:
 #   setupgateway.sh flush
 #   setupgateway.sh <outside_iface> <inside_iface>
@@ -26,6 +30,21 @@ MASQUERADE_IPV6=0
 
 PATH=/usr/sbin:/sbin:/bin:/usr/bin
 
+# Docker sets the iptables FORWARD policy to DROP. A packet must be
+# accepted by every base chain on the forward hook, so an accept in the
+# workbench nftables table does not override that policy. The only
+# supported way to accept IPv4 traffic there is a rule in DOCKER-USER.
+# Keep all of our iptables rules in one chain, so that flush needs no
+# interface names and does not touch rules owned by other tools.
+IPT_CHAIN=WORKBENCH
+
+remove_iptables_hook() {
+	iptables -D DOCKER-USER -j "${IPT_CHAIN}" 2>/dev/null
+	iptables -F "${IPT_CHAIN}" 2>/dev/null
+	iptables -X "${IPT_CHAIN}" 2>/dev/null
+	return 0
+}
+
 usage() {
 	echo "usage:  $0 flush"
 	echo "        $0 <outside_iface> <inside_iface>"
@@ -35,6 +54,7 @@ usage() {
 if [ $# -eq 1 ]; then
 	if [ "$1" == "flush" ]; then
 		nft delete table inet workbench 2>/dev/null || true
+		remove_iptables_hook
 		# Do not touch ip_forward or ipv6 forwarding here. If Docker is
 		# running it needs ip_forward enabled globally. Workbench routing
 		# is gated by the presence of the workbench nftables table, not
@@ -55,6 +75,7 @@ INSIDE="$2"
 # Remove any existing workbench table before re-applying, to avoid
 # duplicate rules if the script is run twice without flushing first.
 nft delete table inet workbench 2>/dev/null || true
+remove_iptables_hook
 
 # Build the masquerade rule conditionally.
 if [ "$MASQUERADE_IPV6" -eq 1 ]; then
@@ -88,6 +109,16 @@ chain postrouting {
 }
 }
 EOF
+
+# DOCKER-USER exists only when Docker has set up its iptables rules.
+# Without it there is no Docker FORWARD policy to get past.
+if iptables -n -L DOCKER-USER >/dev/null 2>&1; then
+	iptables -N "${IPT_CHAIN}"
+	iptables -A "${IPT_CHAIN}" -i "${OUTSIDE}" -o "${INSIDE}" \
+		-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+	iptables -A "${IPT_CHAIN}" -i "${INSIDE}" -o "${OUTSIDE}" -j ACCEPT
+	iptables -I DOCKER-USER -j "${IPT_CHAIN}"
+fi
 
 # Ensure forwarding is enabled. On a machine with the persistent sysctl
 # settings applied this is redundant, but acts as a safety net if those
