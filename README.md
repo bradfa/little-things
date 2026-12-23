@@ -135,6 +135,12 @@ tmux server.
 tmux bind-key -T copy-mode-vi y send-keys -X copy-pipe-and-cancel "$PWD/tmux-yank"
 ```
 
+To use it in `tmux` on a remote machine, install `xsel` on that machine and
+connect with X forwarding.  Use `ssh -Y host`, or set `ForwardX11 yes` for that
+host in `~/.ssh/config` on the local machine.  X forwarding gives the remote
+machine access to your local display, so use it only with machines that you
+trust.
+
 ## udev.rules/90-raspberrypi-debug.rules
 
 Adds a `/dev/ttyRASPI*` name for the serial port of a Raspberry Pi debug probe.
