@@ -2,6 +2,9 @@
 # Usage: lpkg [COMMAND...]   (no command: start a shell)
 set -eu
 [ $# -gt 0 ] || set -- "${SHELL:-/bin/bash}"
+# A new shell sets PS1 again, so only ~/.bashrc can mark the prompt:
+#   if [ -n "${LPKG:-}" ]; then PS1="(lpkg) $PS1"; fi
+export LPKG=1
 # The inner shell needs its own -e: a failed mount must not run the command
 # shellcheck disable=SC2016
 exec unshare --user --map-root-user --mount sh -ec '
