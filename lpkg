@@ -9,6 +9,7 @@ Usage: lpkg run [COMMAND...]    run a command with your packages (default: a she
        lpkg install PACKAGE...  add packages
        lpkg remove PACKAGE...   remove packages
        lpkg upgrade             get the current versions of your packages
+       lpkg list                show your packages and their dependencies
        lpkg help                show this text
 
 lpkg unpacks packages into ~/.lpkg/root. "lpkg run" starts a user namespace
@@ -95,6 +96,8 @@ rebuild() {
   # A new root each time, so no files of old packages can stay behind
   rm -rf "$new"
   mkdir -p "$new/etc"
+  # For "lpkg list". It is part of the root, so that the two always match.
+  : >"$new/installed"
   # Merged-/usr layout: files that a package puts in /bin, /lib, etc. go to /usr
   for d in bin sbin lib lib32 lib64 libx32; do
     mkdir -p "$new/usr/$d"
@@ -107,10 +110,21 @@ rebuild() {
       cd "$tmp"
       # shellcheck disable=SC2086
       apt-get download $pkgs
-      # Not "dpkg-deb -x", which replaces those symlinks with directories
+      native=$(dpkg --print-architecture)
       for deb in ./*.deb; do
+        # Not "dpkg-deb -x", which replaces those symlinks with directories
         dpkg-deb --fsys-tarfile "$deb" >data.tar
         tar -xpf data.tar --keep-directory-symlink -C "$new"
+
+        name=$(dpkg-deb -f "$deb" Package)
+        arch=$(dpkg-deb -f "$deb" Architecture)
+        # APT names a package of a foreign architecture "name:arch"
+        case $arch in all|"$native") ;; *) name="$name:$arch" ;; esac
+        type=dependency
+        if printf '%s\n' "$want" | grep -qxF -- "$name"; then type=named; fi
+        printf '%s\t%s\t%s\t%s\n' "$name" "$(dpkg-deb -f "$deb" Version)" \
+          "$type" "$(dpkg-deb -f "$deb" Description | head -n 1)" \
+          >>"$new/installed"
       done
     )
   fi
@@ -164,6 +178,22 @@ cmd_remove() {
   # grep exits 1 when no package is left
   want=$(printf '%s\n' "$have" | grep -vxF -e "$(printf '%s\n' "$@")") || :
   rebuild "$want"
+  for p; do
+    if cut -f1 "$root/installed" | grep -qxF -- "$p"; then
+      echo "lpkg: $p stays, because another of your packages depends on it"
+    fi
+  done
+}
+
+cmd_list() {
+  [ $# -eq 0 ] || die "list takes no package names"
+  [ -d "$root" ] || die "Nothing is installed. Use: lpkg install PACKAGE..."
+  [ -f "$root/installed" ] || die 'No record yet. Run "lpkg upgrade" once.'
+  sort "$root/installed" | awk -F '\t' '
+    BEGIN { fmt = "%-30s %-24s %-11s %s\n"
+            printf fmt, "Name", "Version", "Type", "Description" }
+    { printf fmt, $1, $2, $3, $4 }
+  '
 }
 
 cmd_upgrade() {
@@ -178,6 +208,7 @@ case $cmd in
   install) cmd_install "$@" ;;
   remove) cmd_remove "$@" ;;
   upgrade) cmd_upgrade "$@" ;;
+  list) cmd_list "$@" ;;
   ''|help|-h|--help) usage ;;
   *) usage >&2; exit 1 ;;
 esac
