@@ -136,10 +136,10 @@ tmux bind-key -T copy-mode-vi y send-keys -X copy-pipe-and-cancel "$PWD/tmux-yan
 ```
 
 To use it in `tmux` on a remote machine, install `xsel` on that machine and
-connect with X forwarding.  Use `ssh -Y host`, or set `ForwardX11 yes` for that
-host in `~/.ssh/config` on the local machine.  X forwarding gives the remote
-machine access to your local display, so use it only with machines that you
-trust.
+connect with X forwarding.  Use `ssh -Y host`, or set `ForwardX11 yes` and
+`ForwardX11Trusted yes` for that host in `~/.ssh/config` on the local machine.
+X forwarding gives the remote machine access to your local display, so use it
+only with machines that you trust.
 
 ## udev.rules/90-raspberrypi-debug.rules
 
