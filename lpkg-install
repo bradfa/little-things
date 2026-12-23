@@ -3,7 +3,14 @@
 set -eu
 base="$HOME/.lpkg"; root="$base/root"
 mkdir -p "$base/debs" "$root/usr" "$root/etc"
-sim=$(apt-get install --simulate --no-install-recommends "$@")
+sim=$(apt-get install --simulate --no-install-recommends --no-upgrade "$@")
+# A private copy would stay on top of the system package, and thus hide its
+# later security updates. APT shows the old version as "[...]" for an upgrade.
+bad=$(printf '%s\n' "$sim" | awk '/^Remv / || (/^Inst / && $3 ~ /^\[/)')
+if [ -n "$bad" ]; then
+  printf 'Refusing to upgrade or remove system packages:\n%s\n' "$bad" >&2
+  exit 1
+fi
 pkgs=$(printf '%s\n' "$sim" | awk '/^Inst /{print $2}')
 [ -n "$pkgs" ] || { echo "Nothing to add."; exit 0; }
 tmp=$(mktemp -d "$base/debs/XXXXXX")
