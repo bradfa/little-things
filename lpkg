@@ -2,7 +2,9 @@
 # Usage: lpkg [COMMAND...]   (no command: start a shell)
 set -eu
 [ $# -gt 0 ] || set -- "${SHELL:-/bin/bash}"
-exec unshare --user --map-root-user --mount sh -c '
+# The inner shell needs its own -e: a failed mount must not run the command
+# shellcheck disable=SC2016
+exec unshare --user --map-root-user --mount sh -ec '
   root=$1; uid=$2; gid=$3; shift 3
   mount -t overlay overlay -o "lowerdir=$root/usr:/usr" /usr
   mount -t overlay overlay -o "lowerdir=$root/etc:/etc" /etc
