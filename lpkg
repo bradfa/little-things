@@ -34,6 +34,48 @@ check_names() {
 
 read_list() { [ ! -f "$list" ] || cat "$list"; }
 
+simulate() {
+  apt-get install --simulate --no-install-recommends --no-upgrade "$@"
+}
+
+# Describe the changes to system packages in the simulation output on stdin.
+# APT shows the old version as "[...]" for an upgrade.
+system_changes() {
+  awk '
+    /^Inst / && $3 ~ /^\[/ {
+      old = $3; gsub(/\[|\]/, "", old)
+      new = $4; sub(/^\(/, "", new)
+      print "    upgrade " $2 " from " old " to " new
+    }
+    /^Remv / { print "    remove " $2 }
+  '
+}
+
+# A private copy would stay on top of the system package, and thus hide its
+# later security updates. $1: the package names, $2: all the changes
+refuse() {
+  {
+    echo "lpkg: Cannot continue, and nothing changed."
+    found=
+    for p in $1; do
+      changes=$(simulate "$p" | system_changes)
+      [ -n "$changes" ] || continue
+      found=1
+      printf '\n%s needs these changes to system packages:\n%s\n' "$p" "$changes"
+    done
+    # Some changes occur only for a combination of packages
+    [ -n "$found" ] ||
+      printf '\nTogether, the packages need these changes:\n%s\n' "$2"
+    cat <<'EOF'
+
+lpkg does not change system packages, because your copy would hide the system
+package and its later security updates. Ask an admin to upgrade them, or do
+without the package: do not install it, or use "lpkg remove".
+EOF
+  } >&2
+  exit 1
+}
+
 # Build a new root from the package names in $1, then save them as the list
 rebuild() {
   want=$1
@@ -44,12 +86,9 @@ rebuild() {
   pkgs=
   if [ -n "$want" ]; then
     # shellcheck disable=SC2086 # one word for each package
-    sim=$(apt-get install --simulate --no-install-recommends --no-upgrade $want)
-    # A private copy would stay on top of the system package, and thus hide its
-    # later security updates. APT shows the old version as "[...]" for an upgrade.
-    bad=$(printf '%s\n' "$sim" | awk '/^Remv / || (/^Inst / && $3 ~ /^\[/)')
-    [ -z "$bad" ] || die "Refusing to upgrade or remove system packages:
-$bad"
+    sim=$(simulate $want)
+    changes=$(printf '%s\n' "$sim" | system_changes)
+    [ -z "$changes" ] || refuse "$want" "$changes"
     pkgs=$(printf '%s\n' "$sim" | awk '/^Inst /{print $2}')
   fi
 
@@ -99,9 +138,21 @@ cmd_run() {
 
 cmd_install() {
   check_names "$@"
+  add=
+  for p; do
+    # shellcheck disable=SC2016 # dpkg-query expands the format
+    v=$(dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$p" 2>/dev/null |
+      awk '$1 == "installed" { print $2; exit }')
+    if [ -n "$v" ]; then
+      echo "lpkg: The system provides $p $v, so lpkg does not install it"
+    else
+      add="$add $p"
+    fi
+  done
+  [ -n "$add" ] || return 0
   have=$(read_list)
   # shellcheck disable=SC2086
-  rebuild "$(printf '%s\n' $have "$@" | sort -u)"
+  rebuild "$(printf '%s\n' $have $add | sort -u)"
 }
 
 cmd_remove() {
