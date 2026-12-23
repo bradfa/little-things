@@ -1,0 +1,10 @@
+#!/bin/sh
+# Usage: lpkg [COMMAND...]   (no command: start a shell)
+set -eu
+[ $# -gt 0 ] || set -- "${SHELL:-/bin/bash}"
+exec unshare --user --map-root-user --mount sh -c '
+  root=$1; uid=$2; gid=$3; shift 3
+  mount -t overlay overlay -o "lowerdir=$root/usr:/usr" /usr
+  mount -t overlay overlay -o "lowerdir=$root/etc:/etc" /etc
+  exec unshare --user --map-user="$uid" --map-group="$gid" -- "$@"
+' sh "$HOME/.lpkg/root" "$(id -u)" "$(id -g)" "$@"

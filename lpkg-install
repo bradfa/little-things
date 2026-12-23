@@ -1,0 +1,19 @@
+#!/bin/sh
+# Usage: lpkg-install PACKAGE...
+set -eu
+base="$HOME/.lpkg"; root="$base/root"
+mkdir -p "$base/debs" "$root/usr" "$root/etc"
+sim=$(apt-get install --simulate --no-install-recommends "$@")
+pkgs=$(printf '%s\n' "$sim" | awk '/^Inst /{print $2}')
+[ -n "$pkgs" ] || { echo "Nothing to add."; exit 0; }
+tmp=$(mktemp -d "$base/debs/XXXXXX")
+cd "$tmp"
+apt-get download $pkgs
+for deb in ./*.deb; do dpkg-deb -x "$deb" "$root"; done
+# Move /bin, /lib, etc. into /usr (merged-/usr layout)
+for d in bin sbin lib lib32 lib64; do
+  [ -d "$root/$d" ] && [ ! -L "$root/$d" ] || continue
+  mkdir -p "$root/usr/$d"
+  cp -a "$root/$d/." "$root/usr/$d/"
+  rm -rf "$root/$d"
+done
